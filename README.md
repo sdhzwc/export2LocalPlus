@@ -6,7 +6,7 @@ export2LocalPlus 是一款 IntelliJ IDEA 插件，用于把项目视图中选中
 
 ![export2LocalPlus 图标](resources/META-INF/pluginIcon.svg)
 
-![export2LocalPlus 导出界面](docs/screenshots/export2local-dialog.png)
+![export2LocalPlus 导出界面](docs/screenshots/export2localplus-dialog.png)
 
 ## 功能特性
 

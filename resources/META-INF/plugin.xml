@@ -4,19 +4,9 @@
     <version>1.0</version>
     <vendor email="" url="https://github.com/sdhzwc/export2LocalPlus">xiaokenai</vendor>
 
-    <description><![CDATA[
+    <description><![CDATA[Export selected project files and folders to local directories with search, tree selection, and Maven export support.
+
         <h3>export2LocalPlus</h3>
-        <p>
-            export2LocalPlus 是一款面向 IntelliJ IDEA 的项目文件导出插件，用于将 Project 视图中选中的文件或文件夹按层级导出到本地目录。
-            它支持导出范围树形勾选、文件名/路径检索、中英文界面、选择统计、快捷键配置，以及面向 Maven 项目的源码与编译产物导出。
-        </p>
-        <ul>
-            <li>在可检索的文件树中选择需要导出的文件和目录。</li>
-            <li>支持导出 Java 源码、Maven 编译产物和资源文件。</li>
-            <li>支持中文/英文界面切换。</li>
-            <li>支持显示或隐藏完整路径，让导出范围更清爽。</li>
-            <li>可在 Settings > Tools > export2LocalPlus 中配置默认语言和唤出快捷键。</li>
-        </ul>
         <p>
             A focused IntelliJ IDEA export tool for copying selected project files and folders to a local directory.
             It supports hierarchical scope selection, filename/path search, Chinese and English UI, selection statistics,
@@ -28,6 +18,17 @@
             <li>Switch between Chinese and English in the dialog.</li>
             <li>Show or hide full paths to keep the export scope readable.</li>
             <li>Configure the default language and shortcut from Settings > Tools > export2LocalPlus.</li>
+        </ul>
+        <p>
+            export2LocalPlus 是一款面向 IntelliJ IDEA 的项目文件导出插件，用于将 Project 视图中选中的文件或文件夹按层级导出到本地目录。
+            它支持导出范围树形勾选、文件名/路径检索、中英文界面、选择统计、快捷键配置，以及面向 Maven 项目的源码与编译产物导出。
+        </p>
+        <ul>
+            <li>在可检索的文件树中选择需要导出的文件和目录。</li>
+            <li>支持导出 Java 源码、Maven 编译产物和资源文件。</li>
+            <li>支持中文/英文界面切换。</li>
+            <li>支持显示或隐藏完整路径，让导出范围更清爽。</li>
+            <li>可在 Settings > Tools > export2LocalPlus 中配置默认语言和唤出快捷键。</li>
         </ul>
     ]]></description>
 
