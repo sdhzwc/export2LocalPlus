@@ -1,6 +1,7 @@
 import com.intellij.ide.util.PropertiesComponent;
 import com.intellij.openapi.actionSystem.KeyboardShortcut;
 import com.intellij.openapi.actionSystem.Shortcut;
+import com.intellij.openapi.application.PathManager;
 import com.intellij.openapi.keymap.Keymap;
 import com.intellij.openapi.keymap.KeymapManager;
 import com.intellij.openapi.options.Configurable;
@@ -11,6 +12,7 @@ import com.intellij.util.ui.JBUI;
 
 import javax.swing.JButton;
 import javax.swing.Box;
+import javax.swing.JCheckBox;
 import javax.swing.JComboBox;
 import javax.swing.JComponent;
 import javax.swing.JLabel;
@@ -29,16 +31,20 @@ import java.awt.event.KeyEvent;
 public class Export2LocalPlusConfigurable implements Configurable {
     static final String ACTION_ID = "export2LocalPlus.ExportAction";
     static final String SAVE_LANGUAGE_KEY = "export2LocalPlus_language";
+    static final String SAVE_DEBUG_LOG_KEY = "export2LocalPlus_debugLogEnabled";
 
     private static final String DEFAULT_SHORTCUT_TEXT = "Ctrl+Alt+E";
+    private static final String DEBUG_LOG_FILE_NAME = "export2LocalPlus-debug.log";
 
     private JPanel panel;
     private JComboBox<String> languageComboBox;
     private JTextField shortcutField;
     private JButton clearShortcutButton;
+    private JCheckBox debugLogCheckBox;
     private KeyStroke shortcut;
     private KeyStroke savedShortcut;
     private String savedLanguageCode;
+    private boolean savedDebugLogEnabled;
 
     @Override
     public String getDisplayName() {
@@ -107,6 +113,19 @@ public class Export2LocalPlusConfigurable implements Configurable {
         JLabel hintLabel = new JBLabel("Default: " + DEFAULT_SHORTCUT_TEXT + ". You can also change it from Settings > Keymap.");
         form.add(hintLabel, c);
 
+        addLabel(form, "Debug Log", 3);
+        debugLogCheckBox = new JCheckBox("Enable debug log");
+        c.gridx = 1;
+        c.gridy = 3;
+        c.fill = GridBagConstraints.HORIZONTAL;
+        form.add(debugLogCheckBox, c);
+
+        c.gridx = 1;
+        c.gridy = 4;
+        c.fill = GridBagConstraints.HORIZONTAL;
+        JLabel logHintLabel = new JBLabel("Log file: " + PathManager.getLogPath() + "/" + DEBUG_LOG_FILE_NAME);
+        form.add(logHintLabel, c);
+
         reset();
         return form;
     }
@@ -123,13 +142,18 @@ public class Export2LocalPlusConfigurable implements Configurable {
     @Override
     public boolean isModified() {
         String currentLanguageCode = languageComboBox.getSelectedIndex() == 0 ? "zh" : "en";
-        return !currentLanguageCode.equals(savedLanguageCode) || !sameShortcut(shortcut, savedShortcut);
+        boolean currentDebugLogEnabled = debugLogCheckBox != null && debugLogCheckBox.isSelected();
+        return !currentLanguageCode.equals(savedLanguageCode)
+                || !sameShortcut(shortcut, savedShortcut)
+                || currentDebugLogEnabled != savedDebugLogEnabled;
     }
 
     @Override
     public void apply() throws ConfigurationException {
         savedLanguageCode = languageComboBox.getSelectedIndex() == 0 ? "zh" : "en";
         PropertiesComponent.getInstance().setValue(SAVE_LANGUAGE_KEY, savedLanguageCode);
+        savedDebugLogEnabled = debugLogCheckBox != null && debugLogCheckBox.isSelected();
+        PropertiesComponent.getInstance().setValue(SAVE_DEBUG_LOG_KEY, savedDebugLogEnabled, false);
         applyShortcut();
         savedShortcut = shortcut;
     }
@@ -145,6 +169,10 @@ public class Export2LocalPlusConfigurable implements Configurable {
         if (shortcutField != null) {
             shortcutField.setText(formatShortcut(shortcut));
         }
+        savedDebugLogEnabled = PropertiesComponent.getInstance().getBoolean(SAVE_DEBUG_LOG_KEY, false);
+        if (debugLogCheckBox != null) {
+            debugLogCheckBox.setSelected(savedDebugLogEnabled);
+        }
     }
 
     @Override
@@ -153,6 +181,7 @@ public class Export2LocalPlusConfigurable implements Configurable {
         languageComboBox = null;
         shortcutField = null;
         clearShortcutButton = null;
+        debugLogCheckBox = null;
     }
 
     private void applyShortcut() throws ConfigurationException {

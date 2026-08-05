@@ -34,6 +34,10 @@
 
     <change-notes><![CDATA[
         <ul>
+            <li>1.0.1: Fixed Windows export paths for projects that contain sibling modules outside the project base directory.</li>
+            <li>Fixed batch exports so missing compiled class files no longer stop the remaining selected files from exporting.</li>
+            <li>Moved debug logging to Settings > Tools > export2LocalPlus and writes diagnostics to export2LocalPlus-debug.log.</li>
+            <li>Remembered the Show Paths option and improved destination input alignment.</li>
             <li>1.0: Rebuilt the export dialog with a modern searchable file tree.</li>
             <li>Added hierarchical file/folder selection with selected file and folder counts.</li>
             <li>Added Chinese/English switching, configurable shortcut support, and a settings page.</li>

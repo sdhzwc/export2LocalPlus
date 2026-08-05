@@ -2,8 +2,8 @@ import com.intellij.icons.AllIcons;
 import com.intellij.ide.util.PropertiesComponent;
 import com.intellij.openapi.actionSystem.AnActionEvent;
 import com.intellij.openapi.actionSystem.LangDataKeys;
-import com.intellij.openapi.module.Module;
-import com.intellij.openapi.module.ModuleManager;
+import com.intellij.openapi.actionSystem.PlatformDataKeys;
+import com.intellij.openapi.application.PathManager;
 import com.intellij.openapi.ui.Messages;
 import com.intellij.openapi.util.io.FileUtil;
 import com.intellij.openapi.vfs.VirtualFile;
@@ -30,6 +30,7 @@ import javax.swing.JScrollPane;
 import javax.swing.JTextField;
 import javax.swing.JTree;
 import javax.swing.KeyStroke;
+import javax.swing.JPopupMenu;
 import javax.swing.SwingConstants;
 import javax.swing.SwingWorker;
 import javax.swing.UIManager;
@@ -42,6 +43,7 @@ import javax.swing.tree.TreePath;
 import java.awt.BorderLayout;
 import java.awt.Color;
 import java.awt.Component;
+import java.awt.Container;
 import java.awt.Dimension;
 import java.awt.FlowLayout;
 import java.awt.Font;
@@ -55,12 +57,21 @@ import java.awt.event.MouseEvent;
 import java.awt.event.WindowAdapter;
 import java.awt.event.WindowEvent;
 import java.io.File;
+import java.io.FileWriter;
 import java.io.IOException;
+import java.lang.reflect.Method;
+import java.net.URI;
+import java.net.URISyntaxException;
+import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
+import java.util.Date;
+import java.util.Enumeration;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 import java.util.concurrent.ExecutionException;
 
 public class Export2LocalPlusDialog extends JDialog {
@@ -71,6 +82,9 @@ public class Export2LocalPlusDialog extends JDialog {
     private static final String RES_PATH = "/src/main/resources";
     private static final String SAVE_PATH_KEY = "export2LocalPlus_path";
     private static final String SAVE_LANGUAGE_KEY = "export2LocalPlus_language";
+    private static final String SAVE_SHOW_PATHS_KEY = "export2LocalPlus_showPaths";
+    private static final String SAVE_DEBUG_LOG_KEY = "export2LocalPlus_debugLogEnabled";
+    private static final String DEBUG_LOG_FILE_NAME = "export2LocalPlus-debug.log";
     private static final PropertiesComponent propertiesComponent = PropertiesComponent.getInstance();
 
     private final AnActionEvent event;
@@ -92,6 +106,7 @@ public class Export2LocalPlusDialog extends JDialog {
     private final JLabel languageLabel;
     private final JProgressBar progressBar;
     private final JLabel statusLabel;
+    private final Set<String> sourceExpandedPaths;
     private final CheckableFileNode treeRoot;
     private final DefaultTreeModel fileTreeModel;
     private final JTree fileTree;
@@ -116,6 +131,7 @@ public class Export2LocalPlusDialog extends JDialog {
 
     Export2LocalPlusDialog(final AnActionEvent event) {
         this.event = event;
+        this.sourceExpandedPaths = collectSourceExpandedPaths();
         this.treeRoot = createFileTreeRoot();
         this.fileTreeModel = new DefaultTreeModel(treeRoot);
         this.fileTree = createFileTree();
@@ -159,8 +175,23 @@ public class Export2LocalPlusDialog extends JDialog {
         configureLanguageActions();
         applyLanguage();
 
-        textField.setEditable(false);
         textField.setText(StringUtils.defaultString(propertiesComponent.getValue(SAVE_PATH_KEY)));
+        textField.getDocument().addDocumentListener(new DocumentListener() {
+            @Override
+            public void insertUpdate(DocumentEvent e) {
+                updateDestinationPreview();
+            }
+
+            @Override
+            public void removeUpdate(DocumentEvent e) {
+                updateDestinationPreview();
+            }
+
+            @Override
+            public void changedUpdate(DocumentEvent e) {
+                updateDestinationPreview();
+            }
+        });
         updateDestinationPreview();
 
         buttonOK.addActionListener(e -> onOK());
@@ -235,7 +266,7 @@ public class Export2LocalPlusDialog extends JDialog {
         c.gridy = 0;
         panel.add(typePanel, c);
 
-        addLabel(panel, destinationLabel, 1);
+        addLabel(panel, destinationLabel, 1, true, 14);
         JPanel pathPanel = createDestinationPanel();
         c.gridx = 1;
         c.gridy = 1;
@@ -334,13 +365,17 @@ public class Export2LocalPlusDialog extends JDialog {
     }
 
     private void addLabel(JPanel panel, JLabel label, int row, boolean topAligned) {
+        addLabel(panel, label, row, topAligned, topAligned ? 10 : 14);
+    }
+
+    private void addLabel(JPanel panel, JLabel label, int row, boolean topAligned, int topInset) {
         label.setHorizontalAlignment(SwingConstants.RIGHT);
         label.setForeground(getSecondaryTextColor());
 
         GridBagConstraints c = new GridBagConstraints();
         c.gridx = 0;
         c.gridy = row;
-        c.insets = new Insets(topAligned ? 10 : 14, 0, 0, 18);
+        c.insets = new Insets(topInset, 0, 0, 18);
         c.anchor = topAligned ? GridBagConstraints.NORTHWEST : GridBagConstraints.WEST;
         panel.add(label, c);
     }
@@ -374,7 +409,7 @@ public class Export2LocalPlusDialog extends JDialog {
                 KeyStroke.getKeyStroke(KeyEvent.VK_SPACE, 0),
                 JComponent.WHEN_FOCUSED
         );
-        expandTreeRows(tree, 3);
+        expandInitialTreeState(tree);
         return tree;
     }
 
@@ -421,8 +456,11 @@ public class Export2LocalPlusDialog extends JDialog {
     }
 
     private void configureDisplayActions() {
-        showPathsCheckBox.setSelected(false);
-        showPathsCheckBox.addActionListener(e -> fileTree.repaint());
+        showPathsCheckBox.setSelected(propertiesComponent.getBoolean(SAVE_SHOW_PATHS_KEY, false));
+        showPathsCheckBox.addActionListener(e -> {
+            propertiesComponent.setValue(SAVE_SHOW_PATHS_KEY, showPathsCheckBox.isSelected(), false);
+            fileTree.repaint();
+        });
     }
 
     private void configureLanguageActions() {
@@ -463,6 +501,10 @@ public class Export2LocalPlusDialog extends JDialog {
         selectAllButton.setText(text("全选", "Select All"));
         clearSelectionButton.setText(text("取消全选", "Clear All"));
         selectMatchesButton.setText(text("勾选匹配项", "Select Matches"));
+        textField.setToolTipText(text(
+                "可手动输入导出目录，也可点击选择",
+                "Type an export directory or choose one"
+        ));
         searchField.setToolTipText(text(
                 "输入中文、英文、文件名或路径片段进行检索",
                 "Search by Chinese, English, filename, or path fragment"
@@ -492,6 +534,125 @@ public class Export2LocalPlusDialog extends JDialog {
         }
         roots.sort(FILE_COMPARATOR);
         return roots.toArray(new VirtualFile[0]);
+    }
+
+    private Set<String> collectSourceExpandedPaths() {
+        Set<String> paths = new HashSet<>();
+        JTree sourceTree = findSourceProjectTree();
+        if (sourceTree == null || sourceTree.getModel() == null || sourceTree.getModel().getRoot() == null) {
+            return paths;
+        }
+
+        Enumeration<TreePath> expandedPaths = sourceTree.getExpandedDescendants(new TreePath(sourceTree.getModel().getRoot()));
+        if (expandedPaths == null) {
+            return paths;
+        }
+
+        while (expandedPaths.hasMoreElements()) {
+            TreePath path = expandedPaths.nextElement();
+            VirtualFile file = getVirtualFileFromTreePath(path);
+            if (file != null && file.isDirectory()) {
+                paths.add(file.getPath());
+            }
+        }
+        return paths;
+    }
+
+    private JTree findSourceProjectTree() {
+        Component component = event.getData(PlatformDataKeys.CONTEXT_COMPONENT);
+        JTree tree = findTree(component);
+        if (tree != null) {
+            return tree;
+        }
+
+        if (event.getInputEvent() != null) {
+            return findTree(event.getInputEvent().getComponent());
+        }
+        return null;
+    }
+
+    private JTree findTree(Component component) {
+        if (component == null) {
+            return null;
+        }
+        if (component instanceof JTree) {
+            return (JTree) component;
+        }
+        if (component instanceof JPopupMenu && ((JPopupMenu) component).getInvoker() != null) {
+            JTree invokerTree = findTree(((JPopupMenu) component).getInvoker());
+            if (invokerTree != null) {
+                return invokerTree;
+            }
+        }
+
+        Container parent = component.getParent();
+        while (parent != null) {
+            if (parent instanceof JTree) {
+                return (JTree) parent;
+            }
+            if (parent instanceof JPopupMenu && ((JPopupMenu) parent).getInvoker() != null) {
+                JTree invokerTree = findTree(((JPopupMenu) parent).getInvoker());
+                if (invokerTree != null) {
+                    return invokerTree;
+                }
+            }
+            parent = parent.getParent();
+        }
+        return null;
+    }
+
+    private VirtualFile getVirtualFileFromTreePath(TreePath path) {
+        if (path == null) {
+            return null;
+        }
+        return getVirtualFileFromObject(path.getLastPathComponent());
+    }
+
+    private VirtualFile getVirtualFileFromObject(Object value) {
+        if (value == null) {
+            return null;
+        }
+        if (value instanceof VirtualFile) {
+            return (VirtualFile) value;
+        }
+        if (value instanceof DefaultMutableTreeNode) {
+            VirtualFile file = getVirtualFileFromObject(((DefaultMutableTreeNode) value).getUserObject());
+            if (file != null) {
+                return file;
+            }
+        }
+
+        VirtualFile directFile = invokeVirtualFileMethod(value, "getVirtualFile");
+        if (directFile != null) {
+            return directFile;
+        }
+
+        Object nestedValue = invokeObjectMethod(value, "getValue");
+        if (nestedValue != value) {
+            VirtualFile nestedFile = getVirtualFileFromObject(nestedValue);
+            if (nestedFile != null) {
+                return nestedFile;
+            }
+        }
+        return invokeVirtualFileMethod(value, "getFile");
+    }
+
+    private VirtualFile invokeVirtualFileMethod(Object target, String methodName) {
+        Object value = invokeObjectMethod(target, methodName);
+        return value instanceof VirtualFile ? (VirtualFile) value : null;
+    }
+
+    private Object invokeObjectMethod(Object target, String methodName) {
+        if (target == null) {
+            return null;
+        }
+        try {
+            Method method = target.getClass().getMethod(methodName);
+            method.setAccessible(true);
+            return method.invoke(target);
+        } catch (Exception ignored) {
+            return null;
+        }
     }
 
     private boolean hasAncestorInSelection(VirtualFile file, VirtualFile[] selection) {
@@ -526,14 +687,43 @@ public class Export2LocalPlusDialog extends JDialog {
         return node;
     }
 
-    private void expandTreeRows(JTree tree, int maxRows) {
-        for (int i = 0; i < tree.getRowCount() && i < maxRows; i++) {
-            tree.expandRow(i);
+    private void collapseAllVisibleRows(JTree tree) {
+        for (int i = tree.getRowCount() - 1; i >= 0; i--) {
+            tree.collapseRow(i);
+        }
+    }
+
+    private void expandInitialTreeState(JTree tree) {
+        collapseAllVisibleRows(tree);
+        for (int i = 0; i < treeRoot.getChildCount(); i++) {
+            CheckableFileNode child = (CheckableFileNode) treeRoot.getChildAt(i);
+            expandNodeIfSourceExpanded(tree, new TreePath(treeRoot).pathByAddingChild(child));
+        }
+    }
+
+    private void expandNodeIfSourceExpanded(JTree tree, TreePath path) {
+        Object component = path.getLastPathComponent();
+        if (!(component instanceof CheckableFileNode)) {
+            return;
+        }
+
+        CheckableFileNode node = (CheckableFileNode) component;
+        if (node.getFile() == null || !node.getFile().isDirectory()) {
+            return;
+        }
+        if (!sourceExpandedPaths.contains(node.getFile().getPath())) {
+            return;
+        }
+
+        tree.expandPath(path);
+        for (int i = 0; i < node.getChildCount(); i++) {
+            CheckableFileNode child = (CheckableFileNode) node.getChildAt(i);
+            expandNodeIfSourceExpanded(tree, path.pathByAddingChild(child));
         }
     }
 
     private void chooseSavePath() {
-        String savedPath = textField.getText();
+        String savedPath = normalizeDestinationPath(textField.getText());
         File initialDir = StringUtils.isBlank(savedPath)
                 ? new File(System.getProperty("user.home"), "Desktop")
                 : new File(savedPath);
@@ -552,7 +742,7 @@ public class Export2LocalPlusDialog extends JDialog {
     }
 
     private void updateDestinationPreview() {
-        String path = textField.getText();
+        String path = normalizeDestinationPath(textField.getText());
         if (StringUtils.isBlank(path)) {
             destinationPreviewLabel.setText(text("尚未选择导出目录", "No export destination selected"));
         } else {
@@ -561,27 +751,45 @@ public class Export2LocalPlusDialog extends JDialog {
     }
 
     private void onOK() {
-        if (StringUtils.isBlank(textField.getText())) {
+        final String savePath = normalizeDestinationPath(textField.getText());
+        if (StringUtils.isBlank(savePath)) {
             Messages.showErrorDialog(this, text("请先选择保存位置。", "Please choose a destination first."), text("导出到本地", "Export to Local"));
             return;
         }
 
-        VirtualFile[] selectedFiles = getCheckedFiles();
-        if (selectedFiles.length == 0) {
+        File destination = new File(savePath);
+        if (destination.exists() && !destination.isDirectory()) {
+            Messages.showErrorDialog(this, text("保存位置必须是目录。", "The destination must be a directory."), text("导出到本地", "Export to Local"));
+            return;
+        }
+        if (!destination.exists() && !destination.mkdirs()) {
+            Messages.showErrorDialog(this, text("无法创建保存目录。", "Could not create the destination directory."), text("导出到本地", "Export to Local"));
+            return;
+        }
+        textField.setText(savePath);
+
+        List<CheckableFileNode> selectedNodes = getCheckedNodes();
+        if (selectedNodes.isEmpty()) {
             Messages.showErrorDialog(this, text("请至少勾选一个需要导出的文件或目录。", "Please select at least one file or folder to export."), text("导出到本地", "Export to Local"));
             return;
         }
 
         final boolean javaCheckBoxSelected = javaCheckBox.isSelected();
         final boolean classCheckBoxSelected = classCheckBox.isSelected();
-        final String savePath = textField.getText();
         final SelectionStats selectedStats = getSelectionStats();
+        debugLog("export start savePath=" + savePath
+                + ", selectedNodes=" + selectedNodes.size()
+                + ", javaSelected=" + javaCheckBoxSelected
+                + ", classSelected=" + classCheckBoxSelected
+                + ", projectName=" + getProjectName()
+                + ", projectPath=" + getProjectPath()
+                + ", os=" + System.getProperty("os.name"));
 
         setWorking(true);
         exportWorker = new SwingWorker<Void, Void>() {
             @Override
             protected Void doInBackground() throws Exception {
-                exportSelectedFiles(selectedFiles, savePath, javaCheckBoxSelected, classCheckBoxSelected);
+                exportSelectedNodes(selectedNodes, savePath, javaCheckBoxSelected, classCheckBoxSelected);
                 return null;
             }
 
@@ -604,60 +812,69 @@ public class Export2LocalPlusDialog extends JDialog {
         exportWorker.execute();
     }
 
-    private void exportSelectedFiles(VirtualFile[] selectedFiles, String savePath, boolean javaSelected, boolean classSelected) throws IOException {
-        ModuleManager moduleManager = ModuleManager.getInstance(event.getProject());
-        Module[] modules = moduleManager.getModules();
-        int moduleSize = modules.length;
-
-        for (Module module : modules) {
-            String projectName = module.getProject().getName();
-            String moduleName = module.getName();
-            if (moduleSize > 1 && projectName.equals(moduleName)) {
-                continue;
+    private void exportSelectedNodes(List<CheckableFileNode> selectedNodes, String savePath, boolean javaSelected, boolean classSelected) throws IOException {
+        int failedCount = 0;
+        int index = 0;
+        for (CheckableFileNode node : selectedNodes) {
+            index++;
+            try {
+                exportNode(node, savePath, javaSelected, classSelected);
+            } catch (IOException e) {
+                failedCount++;
+                VirtualFile file = node.getFile();
+                debugLog("export node failed index=" + index
+                        + ", file=" + (file == null ? "" : file.getPath())
+                        + ", error=" + e.getMessage());
             }
-
-            String srcPath = moduleName + SRC_PATH;
-            String resPath = moduleName + RES_PATH;
-            String exportPath = savePath + "/" + moduleName;
-
-            for (VirtualFile element : selectedFiles) {
-                String elementPath = element.getPath();
-                if (elementPath.indexOf(moduleName) == -1) {
-                    continue;
-                }
-
-                exportElement(elementPath, moduleName, srcPath, resPath, exportPath, javaSelected, classSelected);
-            }
+        }
+        debugLog("export nodes finished total=" + selectedNodes.size() + ", failed=" + failedCount);
+        if (failedCount == selectedNodes.size() && failedCount > 0) {
+            throw new IOException("All selected nodes failed to export.");
         }
     }
 
-    private void exportElement(String elementPath, String moduleName, String srcPath, String resPath, String exportPath, boolean javaSelected, boolean classSelected) throws IOException {
-        int srcPathPos = elementPath.indexOf(srcPath);
-        if (srcPathPos != -1) {
-            String packPath = StringUtils.substring(elementPath, srcPathPos + srcPath.length() + 1);
+    private void exportNode(CheckableFileNode node, String savePath, boolean javaSelected, boolean classSelected) throws IOException {
+        VirtualFile file = node.getFile();
+        if (file == null) {
+            return;
+        }
+
+        String elementPath = file.getPath();
+        String treePath = getExportRelativePath(node);
+        if (StringUtils.isBlank(treePath)) {
+            debugLog("skip blank export path file=" + elementPath);
+            return;
+        }
+
+        if (isJavaSourcePath(elementPath)) {
             if (javaSelected) {
-                exportJavaSource(elementPath, exportPath + "/src/main/java/" + packPath);
+                String targetPath = appendLocalPath(savePath, treePath);
+                debugLog("copy java source from=" + elementPath + ", to=" + targetPath);
+                exportJavaSource(elementPath, targetPath);
             }
             if (classSelected) {
-                exportJavaClass(TARGET_PATH, elementPath, exportPath + TARGET_PATH + "/" + packPath);
+                String targetPath = appendLocalPath(savePath, toCompiledTreePath(treePath, "src/main/java"));
+                debugLog("copy java class from=" + elementPath + ", to=" + targetPath);
+                exportJavaClass(TARGET_PATH, elementPath, targetPath);
             }
             return;
         }
 
-        int resPathPos = elementPath.indexOf(resPath);
-        String packPath = StringUtils.substring(elementPath, elementPath.indexOf(moduleName) + moduleName.length() + 1);
-        String toResPath = exportPath + "/" + packPath;
-        if (resPathPos != -1) {
+        if (isResourcePath(elementPath)) {
             if (classSelected) {
-                toResPath = (exportPath + "/" + packPath).replace(resPath.replace(moduleName, ""), TARGET_PATH);
+                String toResPath = appendLocalPath(savePath, toCompiledTreePath(treePath, "src/main/resources"));
+                debugLog("copy resource classpath from=" + elementPath + ", to=" + toResPath);
                 FileUtil.copyFileOrDir(new File(elementPath), new File(toResPath));
             }
             if (javaSelected) {
-                toResPath = exportPath + "/" + packPath;
+                String toResPath = appendLocalPath(savePath, treePath);
+                debugLog("copy resource source from=" + elementPath + ", to=" + toResPath);
                 FileUtil.copyFileOrDir(new File(elementPath), new File(toResPath));
             }
         } else {
-            FileUtil.copyFileOrDir(new File(elementPath), new File(toResPath));
+            String targetPath = appendLocalPath(savePath, treePath);
+            debugLog("copy normal from=" + elementPath + ", to=" + targetPath);
+            FileUtil.copyFileOrDir(new File(elementPath), new File(targetPath));
         }
     }
 
@@ -668,15 +885,28 @@ public class Export2LocalPlusDialog extends JDialog {
             final String className = StringUtils.substring(toTargetPath, toTargetPath.lastIndexOf("/") + 1, toTargetPath.lastIndexOf("."));
             String[] list = new File(classPath).list((dir, name) -> name.startsWith(className));
             if (list == null) {
-                throw new IOException("Compiled class path does not exist: " + classPath);
+                debugLog("skip missing compiled class path=" + classPath + ", javaFile=" + elementPath);
+                return;
             }
 
             for (String cname : list) {
-                String localPath = StringUtils.substring(packPath, 0, packPath.lastIndexOf("/") + 1) + cname;
-                FileUtil.copyFileOrDir(new File(classPath + cname), new File(localPath));
+                File parent = new File(packPath).getParentFile();
+                String localPath = parent == null ? cname : new File(parent, cname).getPath();
+                try {
+                    FileUtil.copyFileOrDir(new File(classPath + cname), new File(localPath));
+                } catch (IOException e) {
+                    debugLog("skip compiled class copy failed from=" + classPath + cname
+                            + ", to=" + localPath
+                            + ", error=" + e.getMessage());
+                }
             }
         } else {
-            FileUtil.copyFileOrDir(new File(toTargetPath), new File(packPath));
+            File compiledSource = new File(toTargetPath);
+            if (!compiledSource.exists()) {
+                debugLog("skip missing compiled output from=" + toTargetPath + ", to=" + packPath);
+                return;
+            }
+            FileUtil.copyFileOrDir(compiledSource, new File(packPath));
         }
     }
 
@@ -743,20 +973,20 @@ public class Export2LocalPlusDialog extends JDialog {
         return color == null ? new Color(0xD9D9D9) : color;
     }
 
-    private VirtualFile[] getCheckedFiles() {
-        List<VirtualFile> files = new ArrayList<>();
-        collectCheckedFiles(treeRoot, files);
-        return files.toArray(new VirtualFile[0]);
+    private List<CheckableFileNode> getCheckedNodes() {
+        List<CheckableFileNode> nodes = new ArrayList<>();
+        collectCheckedNodes(treeRoot, nodes);
+        return nodes;
     }
 
-    private void collectCheckedFiles(CheckableFileNode node, List<VirtualFile> files) {
+    private void collectCheckedNodes(CheckableFileNode node, List<CheckableFileNode> nodes) {
         if (node.getFile() != null && node.isChecked()) {
-            files.add(node.getFile());
+            nodes.add(node);
             return;
         }
 
         for (int i = 0; i < node.getChildCount(); i++) {
-            collectCheckedFiles((CheckableFileNode) node.getChildAt(i), files);
+            collectCheckedNodes((CheckableFileNode) node.getChildAt(i), nodes);
         }
     }
 
@@ -770,10 +1000,10 @@ public class Export2LocalPlusDialog extends JDialog {
             return;
         }
 
-        CheckableFileNode node = (CheckableFileNode) component;
+        CheckableFileNode node = ((CheckableFileNode) component).getSourceNode();
         setCheckedRecursively(node, !node.isChecked());
         updateParentCheckedState(node);
-        fireNodeChangedRecursively(node);
+        fileTree.repaint();
         updateSelectionStatus();
     }
 
@@ -788,7 +1018,6 @@ public class Export2LocalPlusDialog extends JDialog {
         CheckableFileNode parent = (CheckableFileNode) node.getParent();
         while (parent != null) {
             parent.setChecked(hasCheckedChild(parent) && allChildrenChecked(parent));
-            fileTreeModel.nodeChanged(parent);
             parent = (CheckableFileNode) parent.getParent();
         }
     }
@@ -812,10 +1041,7 @@ public class Export2LocalPlusDialog extends JDialog {
     }
 
     private void fireNodeChangedRecursively(CheckableFileNode node) {
-        fileTreeModel.nodeChanged(node);
-        for (int i = 0; i < node.getChildCount(); i++) {
-            fireNodeChangedRecursively((CheckableFileNode) node.getChildAt(i));
-        }
+        fileTree.repaint();
     }
 
     private void updateSelectionStatus() {
@@ -832,14 +1058,15 @@ public class Export2LocalPlusDialog extends JDialog {
         activeMatchIndex = -1;
 
         if (StringUtils.isBlank(activeSearchQuery)) {
+            showFullFileTree();
             searchResultLabel.setText(text("输入关键字检索文件名或路径", "Search filenames or paths"));
             previousMatchButton.setEnabled(false);
             nextMatchButton.setEnabled(false);
-            fileTree.repaint();
             return;
         }
 
-        collectSearchMatches(treeRoot, new TreePath(treeRoot), searchMatches);
+        CheckableFileNode filteredRoot = createFilteredTreeRoot();
+        fileTreeModel.setRoot(filteredRoot);
         if (searchMatches.isEmpty()) {
             searchResultLabel.setText(text("未找到匹配项", "No matches"));
             previousMatchButton.setEnabled(false);
@@ -852,18 +1079,44 @@ public class Export2LocalPlusDialog extends JDialog {
             nextMatchButton.setEnabled(searchMatches.size() > 1);
             revealMatch(activeMatchIndex);
         }
+        expandAllVisibleRows();
         fileTree.repaint();
     }
 
-    private void collectSearchMatches(CheckableFileNode node, TreePath path, List<TreePath> matches) {
-        if (node.getFile() != null && isSearchMatch(node)) {
-            matches.add(path);
+    private void showFullFileTree() {
+        if (fileTreeModel.getRoot() != treeRoot) {
+            fileTreeModel.setRoot(treeRoot);
+        }
+        expandInitialTreeState(fileTree);
+        fileTree.clearSelection();
+        fileTree.repaint();
+    }
+
+    private CheckableFileNode createFilteredTreeRoot() {
+        CheckableFileNode filteredRoot = createFilteredTreeNode(treeRoot, null);
+        return filteredRoot == null ? new CheckableFileNode(null, "Selected roots", true) : filteredRoot;
+    }
+
+    private CheckableFileNode createFilteredTreeNode(CheckableFileNode sourceNode, TreePath parentPath) {
+        CheckableFileNode displayNode = CheckableFileNode.createDisplayNode(sourceNode);
+        TreePath displayPath = parentPath == null ? new TreePath(displayNode) : parentPath.pathByAddingChild(displayNode);
+
+        for (int i = 0; i < sourceNode.getChildCount(); i++) {
+            CheckableFileNode child = (CheckableFileNode) sourceNode.getChildAt(i);
+            CheckableFileNode displayChild = createFilteredTreeNode(child, displayPath);
+            if (displayChild != null) {
+                displayNode.add(displayChild);
+            }
         }
 
-        for (int i = 0; i < node.getChildCount(); i++) {
-            CheckableFileNode child = (CheckableFileNode) node.getChildAt(i);
-            collectSearchMatches(child, path.pathByAddingChild(child), matches);
+        boolean selfMatched = sourceNode.getFile() != null && isSearchMatch(sourceNode);
+        if (selfMatched) {
+            searchMatches.add(displayPath);
         }
+        if (sourceNode == treeRoot || selfMatched || displayNode.getChildCount() > 0) {
+            return displayNode;
+        }
+        return null;
     }
 
     private boolean isSearchMatch(CheckableFileNode node) {
@@ -903,11 +1156,12 @@ public class Export2LocalPlusDialog extends JDialog {
             Object component = path.getLastPathComponent();
             if (component instanceof CheckableFileNode) {
                 CheckableFileNode node = (CheckableFileNode) component;
-                setCheckedRecursively(node, true);
-                updateParentCheckedState(node);
+                CheckableFileNode sourceNode = node.getSourceNode();
+                setCheckedRecursively(sourceNode, true);
+                updateParentCheckedState(sourceNode);
             }
         }
-        fireNodeChangedRecursively(treeRoot);
+        fileTree.repaint();
         updateSelectionStatus();
     }
 
@@ -918,6 +1172,271 @@ public class Export2LocalPlusDialog extends JDialog {
         fileTree.scrollPathToVisible(path);
         if (fileTreeScrollPane != null) {
             fileTreeScrollPane.getHorizontalScrollBar().setValue(0);
+        }
+    }
+
+    private void refreshTreeDisplay() {
+        fileTreeModel.reload();
+        if (StringUtils.isBlank(activeSearchQuery)) {
+            expandInitialTreeState(fileTree);
+        } else {
+            expandAllVisibleRows();
+        }
+        fileTree.repaint();
+    }
+
+    private String normalizeDestinationPath(String value) {
+        String path = StringUtils.defaultString(value).trim();
+        if (StringUtils.isBlank(path)) {
+            return "";
+        }
+        if ((path.startsWith("\"") && path.endsWith("\"")) || (path.startsWith("'") && path.endsWith("'"))) {
+            path = path.substring(1, path.length() - 1).trim();
+        }
+        if (path.startsWith("file:")) {
+            try {
+                path = new File(new URI(path)).getPath();
+            } catch (IllegalArgumentException | URISyntaxException ignored) {
+                path = path.replaceFirst("^file:/+", "");
+            }
+        }
+        path = expandWindowsEnvironmentVariables(path);
+        if (path.startsWith("~/") || path.startsWith("~\\") || path.equals("~")) {
+            path = System.getProperty("user.home") + path.substring(1);
+        }
+        return path;
+    }
+
+    private String expandWindowsEnvironmentVariables(String path) {
+        int start = path.indexOf('%');
+        while (start >= 0) {
+            int end = path.indexOf('%', start + 1);
+            if (end < 0) {
+                break;
+            }
+            String key = path.substring(start + 1, end);
+            String value = System.getenv(key);
+            if (value != null) {
+                path = path.substring(0, start) + value + path.substring(end + 1);
+                start = path.indexOf('%', start + value.length());
+            } else {
+                start = path.indexOf('%', end + 1);
+            }
+        }
+        return path;
+    }
+
+    private String appendLocalPath(String basePath, String relativePath) {
+        String path = StringUtils.defaultString(relativePath).replace('/', File.separatorChar).replace('\\', File.separatorChar);
+        while (path.startsWith(File.separator)) {
+            path = path.substring(1);
+        }
+        return new File(basePath, path).getPath();
+    }
+
+    @SuppressWarnings("deprecation")
+    private String getExportRelativePath(CheckableFileNode node) {
+        VirtualFile file = node.getFile();
+        String projectPath = getProjectPath();
+        String projectName = getProjectName();
+        if (file != null && StringUtils.isNotBlank(projectPath)) {
+            String filePath = normalizeVirtualPath(file.getPath());
+            String normalizedProjectPath = normalizeVirtualPath(projectPath);
+            boolean projectMatched = isSameOrUnderPath(filePath, normalizedProjectPath);
+            debugLog("relative path check rawFile=" + file.getPath()
+                    + ", rawProject=" + projectPath
+                    + ", normalizedFile=" + filePath
+                    + ", normalizedProject=" + normalizedProjectPath
+                    + ", fileKey=" + getPathCompareKey(filePath)
+                    + ", projectKey=" + getPathCompareKey(normalizedProjectPath)
+                    + ", matched=" + projectMatched
+                    + ", projectName=" + projectName);
+            if (projectMatched) {
+                String relativePath = filePath.length() == normalizedProjectPath.length()
+                        ? ""
+                        : filePath.substring(normalizedProjectPath.length() + 1);
+                String exportPath = StringUtils.isBlank(relativePath)
+                        ? projectName
+                        : projectName + "/" + relativePath;
+                debugLog("relative path result=" + exportPath);
+                return exportPath;
+            }
+
+            String projectParentPath = getParentVirtualPath(normalizedProjectPath);
+            boolean projectParentMatched = isSameOrUnderPath(filePath, projectParentPath);
+            debugLog("relative path parent check parentProject=" + projectParentPath
+                    + ", parentKey=" + getPathCompareKey(projectParentPath)
+                    + ", matched=" + projectParentMatched);
+            if (projectParentMatched) {
+                String relativePath = filePath.length() == projectParentPath.length()
+                        ? ""
+                        : filePath.substring(projectParentPath.length() + 1);
+                String exportPath = ensureProjectNamePrefix(relativePath);
+                debugLog("relative path parent result=" + exportPath);
+                return exportPath;
+            }
+        }
+        String fallbackPath = ensureProjectNamePrefix(getTreeRelativePath(node));
+        debugLog("relative path fallback treePath=" + fallbackPath
+                + ", file=" + (file == null ? "" : file.getPath())
+                + ", projectPath=" + projectPath);
+        return fallbackPath;
+    }
+
+    @SuppressWarnings("deprecation")
+    private String getProjectPath() {
+        if (event.getProject() == null) {
+            return "";
+        }
+        String basePath = event.getProject().getBasePath();
+        if (StringUtils.isNotBlank(basePath)) {
+            return basePath;
+        }
+        VirtualFile baseDir = event.getProject().getBaseDir();
+        return baseDir == null ? "" : baseDir.getPath();
+    }
+
+    @SuppressWarnings("deprecation")
+    private String getProjectName() {
+        if (event.getProject() == null) {
+            return "";
+        }
+        String projectPath = getProjectPath();
+        if (StringUtils.isNotBlank(projectPath)) {
+            String normalizedProjectPath = normalizeVirtualPath(projectPath);
+            int nameStart = normalizedProjectPath.lastIndexOf('/');
+            String name = nameStart < 0 ? normalizedProjectPath : normalizedProjectPath.substring(nameStart + 1);
+            if (StringUtils.isNotBlank(name)) {
+                return name;
+            }
+        }
+        VirtualFile baseDir = event.getProject().getBaseDir();
+        return baseDir == null ? event.getProject().getName() : baseDir.getName();
+    }
+
+    private String getParentVirtualPath(String path) {
+        String normalized = normalizeVirtualPath(path);
+        int separatorIndex = normalized.lastIndexOf('/');
+        if (separatorIndex <= 0) {
+            return "";
+        }
+        if (separatorIndex == 2 && normalized.matches("^[A-Za-z]:/.*")) {
+            return normalized.substring(0, separatorIndex + 1);
+        }
+        return normalized.substring(0, separatorIndex);
+    }
+
+    private String ensureProjectNamePrefix(String relativePath) {
+        String projectName = getProjectName();
+        String path = StringUtils.defaultString(relativePath);
+        if (StringUtils.isBlank(projectName) || StringUtils.isBlank(path)) {
+            return path;
+        }
+
+        String normalizedPath = path.replace('\\', '/');
+        String pathKey = isWindowsOs() ? normalizedPath.toLowerCase(Locale.ROOT) : normalizedPath;
+        String projectNameKey = isWindowsOs() ? projectName.toLowerCase(Locale.ROOT) : projectName;
+        if (pathKey.equals(projectNameKey) || pathKey.startsWith(projectNameKey + "/")) {
+            return path;
+        }
+        return projectName + "/" + normalizedPath;
+    }
+
+    private String normalizeVirtualPath(String path) {
+        String normalized = StringUtils.defaultString(path).replace('\\', '/').trim();
+        if (normalized.startsWith("file://")) {
+            normalized = normalized.substring("file://".length());
+        }
+        if (normalized.matches("^/[A-Za-z]:/.*")) {
+            normalized = normalized.substring(1);
+        }
+        while (normalized.length() > 1 && normalized.endsWith("/") && !normalized.matches("^[A-Za-z]:/$")) {
+            normalized = normalized.substring(0, normalized.length() - 1);
+        }
+        return normalized;
+    }
+
+    private boolean isSameOrUnderPath(String path, String parentPath) {
+        if (StringUtils.isBlank(path) || StringUtils.isBlank(parentPath)) {
+            return false;
+        }
+        String pathKey = getPathCompareKey(path);
+        String parentKey = getPathCompareKey(parentPath);
+        return pathKey.equals(parentKey) || pathKey.startsWith(parentKey + "/");
+    }
+
+    private String getPathCompareKey(String path) {
+        String normalized = normalizeVirtualPath(path);
+        if (isWindowsPath(normalized) || isWindowsOs()) {
+            return normalized.toLowerCase(Locale.ROOT);
+        }
+        return normalized;
+    }
+
+    private boolean isWindowsPath(String path) {
+        return path.matches("^[A-Za-z]:/.*") || path.startsWith("//");
+    }
+
+    private boolean isWindowsOs() {
+        return System.getProperty("os.name", "").toLowerCase(Locale.ROOT).contains("win");
+    }
+
+    private void debugLog(String message) {
+        if (!propertiesComponent.getBoolean(SAVE_DEBUG_LOG_KEY, false)) {
+            return;
+        }
+
+        File logFile = new File(PathManager.getLogPath(), DEBUG_LOG_FILE_NAME);
+        File parent = logFile.getParentFile();
+        if (parent != null && !parent.exists() && !parent.mkdirs()) {
+            return;
+        }
+
+        try (FileWriter writer = new FileWriter(logFile, true)) {
+            writer.write(new SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS").format(new Date()));
+            writer.write(" [export2LocalPlus] ");
+            writer.write(message);
+            writer.write(System.lineSeparator());
+        } catch (IOException ignored) {
+        }
+    }
+
+    private String getTreeRelativePath(CheckableFileNode node) {
+        List<String> names = new ArrayList<>();
+        CheckableFileNode current = node;
+        while (current != null && current != treeRoot) {
+            VirtualFile file = current.getFile();
+            names.add(0, file == null ? current.toString() : file.getName());
+            current = (CheckableFileNode) current.getParent();
+        }
+        return StringUtils.join(names, "/");
+    }
+
+    private boolean isJavaSourcePath(String path) {
+        return isPathUnder(path, SRC_PATH);
+    }
+
+    private boolean isResourcePath(String path) {
+        return isPathUnder(path, RES_PATH);
+    }
+
+    private boolean isPathUnder(String path, String parentPath) {
+        return path.endsWith(parentPath) || path.contains(parentPath + "/");
+    }
+
+    private String toCompiledTreePath(String treePath, String sourceFolder) {
+        int sourceFolderIndex = treePath.indexOf(sourceFolder);
+        if (sourceFolderIndex < 0) {
+            return treePath;
+        }
+        return treePath.substring(0, sourceFolderIndex)
+                + "target/classes"
+                + treePath.substring(sourceFolderIndex + sourceFolder.length());
+    }
+
+    private void expandAllVisibleRows() {
+        for (int i = 0; i < fileTree.getRowCount(); i++) {
+            fileTree.expandRow(i);
         }
     }
 
@@ -992,6 +1511,7 @@ public class Export2LocalPlusDialog extends JDialog {
     private static class CheckableFileNode extends DefaultMutableTreeNode {
         private final VirtualFile file;
         private final String text;
+        private final CheckableFileNode sourceNode;
         private boolean checked;
 
         CheckableFileNode(VirtualFile file, String text, boolean checked) {
@@ -999,23 +1519,40 @@ public class Export2LocalPlusDialog extends JDialog {
             this.file = file;
             this.text = text;
             this.checked = checked;
+            this.sourceNode = null;
+        }
+
+        private CheckableFileNode(CheckableFileNode sourceNode) {
+            super(sourceNode.getFile());
+            this.file = sourceNode.getFile();
+            this.text = sourceNode.toString();
+            this.checked = false;
+            this.sourceNode = sourceNode.getSourceNode();
+        }
+
+        static CheckableFileNode createDisplayNode(CheckableFileNode sourceNode) {
+            return new CheckableFileNode(sourceNode);
+        }
+
+        CheckableFileNode getSourceNode() {
+            return sourceNode == null ? this : sourceNode;
         }
 
         VirtualFile getFile() {
-            return file;
+            return getSourceNode().file;
         }
 
         boolean isChecked() {
-            return checked;
+            return getSourceNode().checked;
         }
 
         void setChecked(boolean checked) {
-            this.checked = checked;
+            getSourceNode().checked = checked;
         }
 
         @Override
         public String toString() {
-            return text;
+            return getSourceNode().text;
         }
     }
 
