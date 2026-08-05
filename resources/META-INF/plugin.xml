@@ -1,7 +1,7 @@
 <idea-plugin>
     <id>export2LocalPlus</id>
     <name>export2LocalPlus</name>
-    <version>1.0</version>
+    <version>1.0.1</version>
     <vendor email="" url="https://github.com/sdhzwc/export2LocalPlus">xiaokenai</vendor>
 
     <description><![CDATA[Export selected project files and folders to local directories with search, tree selection, and Maven export support.
