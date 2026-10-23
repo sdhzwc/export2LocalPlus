@@ -4,6 +4,7 @@ import com.intellij.openapi.actionSystem.Shortcut;
 import com.intellij.openapi.application.PathManager;
 import com.intellij.openapi.keymap.Keymap;
 import com.intellij.openapi.keymap.KeymapManager;
+import com.intellij.openapi.keymap.ex.KeymapManagerEx;
 import com.intellij.openapi.options.Configurable;
 import com.intellij.openapi.options.ConfigurationException;
 import com.intellij.ui.components.JBLabel;
@@ -150,11 +151,11 @@ public class Export2LocalPlusConfigurable implements Configurable {
 
     @Override
     public void apply() throws ConfigurationException {
+        applyShortcut();
         savedLanguageCode = languageComboBox.getSelectedIndex() == 0 ? "zh" : "en";
         PropertiesComponent.getInstance().setValue(SAVE_LANGUAGE_KEY, savedLanguageCode);
         savedDebugLogEnabled = debugLogCheckBox != null && debugLogCheckBox.isSelected();
         PropertiesComponent.getInstance().setValue(SAVE_DEBUG_LOG_KEY, savedDebugLogEnabled, false);
-        applyShortcut();
         savedShortcut = shortcut;
     }
 
@@ -185,14 +186,33 @@ public class Export2LocalPlusConfigurable implements Configurable {
     }
 
     private void applyShortcut() throws ConfigurationException {
-        Keymap keymap = KeymapManager.getInstance().getActiveKeymap();
-        if (!keymap.canModify()) {
-            throw new ConfigurationException("The active keymap cannot be modified. Create a custom keymap or change the shortcut from Settings > Keymap.");
-        }
+        Keymap keymap = getWritableKeymap();
         keymap.removeAllActionShortcuts(ACTION_ID);
         if (shortcut != null) {
             keymap.addShortcut(ACTION_ID, new KeyboardShortcut(shortcut, null));
         }
+    }
+
+    private Keymap getWritableKeymap() throws ConfigurationException {
+        KeymapManager keymapManager = KeymapManager.getInstance();
+        if (keymapManager == null) {
+            throw new ConfigurationException("Keymap service is not available yet. Please try again.");
+        }
+
+        Keymap activeKeymap = keymapManager.getActiveKeymap();
+        if (activeKeymap.canModify()) {
+            return activeKeymap;
+        }
+
+        KeymapManagerEx keymapManagerEx = KeymapManagerEx.getInstanceEx();
+        String customKeymapName = activeKeymap.getName() + " (export2LocalPlus)";
+        Keymap customKeymap = keymapManagerEx.getKeymap(customKeymapName);
+        if (customKeymap == null || !customKeymap.canModify()) {
+            customKeymap = activeKeymap.deriveKeymap(customKeymapName);
+            keymapManagerEx.getSchemeManager().addScheme(customKeymap);
+        }
+        keymapManagerEx.setActiveKeymap(customKeymap);
+        return customKeymap;
     }
 
     private KeyStroke getCurrentShortcut() {

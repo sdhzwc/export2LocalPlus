@@ -1,7 +1,7 @@
 <idea-plugin>
     <id>export2LocalPlus</id>
     <name>export2LocalPlus</name>
-    <version>1.0.1</version>
+    <version>1.0.2</version>
     <vendor email="" url="https://github.com/sdhzwc/export2LocalPlus">xiaokenai</vendor>
 
     <description><![CDATA[Export selected project files and folders to local directories with search, tree selection, and Maven export support.
@@ -34,6 +34,7 @@
 
     <change-notes><![CDATA[
         <ul>
+            <li>1.0.2: Updated deprecated IntelliJ Platform APIs and fixed direct shortcut configuration on read-only keymaps.</li>
             <li>1.0.1: Fixed Windows export paths for projects that contain sibling modules outside the project base directory.</li>
             <li>Fixed batch exports so missing compiled class files no longer stop the remaining selected files from exporting.</li>
             <li>Moved debug logging to Settings > Tools > export2LocalPlus and writes diagnostics to export2LocalPlus-debug.log.</li>

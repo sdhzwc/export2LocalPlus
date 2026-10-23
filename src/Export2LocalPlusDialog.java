@@ -1,12 +1,13 @@
 import com.intellij.icons.AllIcons;
 import com.intellij.ide.util.PropertiesComponent;
 import com.intellij.openapi.actionSystem.AnActionEvent;
-import com.intellij.openapi.actionSystem.LangDataKeys;
-import com.intellij.openapi.actionSystem.PlatformDataKeys;
+import com.intellij.openapi.actionSystem.CommonDataKeys;
+import com.intellij.openapi.actionSystem.PlatformCoreDataKeys;
 import com.intellij.openapi.application.PathManager;
 import com.intellij.openapi.ui.Messages;
 import com.intellij.openapi.util.io.FileUtil;
 import com.intellij.openapi.vfs.VirtualFile;
+import com.intellij.openapi.vfs.LocalFileSystem;
 import com.intellij.ui.components.JBLabel;
 import com.intellij.ui.components.JBTextField;
 import com.intellij.util.ui.JBUI;
@@ -515,11 +516,13 @@ public class Export2LocalPlusDialog extends JDialog {
         updateSelectionStatus();
     }
 
-    @SuppressWarnings("deprecation")
     private VirtualFile[] getInitialExportRoots() {
-        VirtualFile[] data = event.getData(LangDataKeys.VIRTUAL_FILE_ARRAY);
+        VirtualFile[] data = event.getData(CommonDataKeys.VIRTUAL_FILE_ARRAY);
         if ((data == null || data.length == 0) && event.getProject() != null) {
-            VirtualFile baseDir = event.getProject().getBaseDir();
+            String basePath = event.getProject().getBasePath();
+            VirtualFile baseDir = StringUtils.isBlank(basePath)
+                    ? null
+                    : LocalFileSystem.getInstance().findFileByPath(basePath);
             data = baseDir == null ? new VirtualFile[0] : new VirtualFile[]{baseDir};
         }
         if (data == null) {
@@ -559,7 +562,7 @@ public class Export2LocalPlusDialog extends JDialog {
     }
 
     private JTree findSourceProjectTree() {
-        Component component = event.getData(PlatformDataKeys.CONTEXT_COMPONENT);
+        Component component = event.getData(PlatformCoreDataKeys.CONTEXT_COMPONENT);
         JTree tree = findTree(component);
         if (tree != null) {
             return tree;
@@ -1234,7 +1237,6 @@ public class Export2LocalPlusDialog extends JDialog {
         return new File(basePath, path).getPath();
     }
 
-    @SuppressWarnings("deprecation")
     private String getExportRelativePath(CheckableFileNode node) {
         VirtualFile file = node.getFile();
         String projectPath = getProjectPath();
@@ -1283,7 +1285,6 @@ public class Export2LocalPlusDialog extends JDialog {
         return fallbackPath;
     }
 
-    @SuppressWarnings("deprecation")
     private String getProjectPath() {
         if (event.getProject() == null) {
             return "";
@@ -1292,11 +1293,9 @@ public class Export2LocalPlusDialog extends JDialog {
         if (StringUtils.isNotBlank(basePath)) {
             return basePath;
         }
-        VirtualFile baseDir = event.getProject().getBaseDir();
-        return baseDir == null ? "" : baseDir.getPath();
+        return "";
     }
 
-    @SuppressWarnings("deprecation")
     private String getProjectName() {
         if (event.getProject() == null) {
             return "";
@@ -1310,8 +1309,7 @@ public class Export2LocalPlusDialog extends JDialog {
                 return name;
             }
         }
-        VirtualFile baseDir = event.getProject().getBaseDir();
-        return baseDir == null ? event.getProject().getName() : baseDir.getName();
+        return event.getProject().getName();
     }
 
     private String getParentVirtualPath(String path) {
