@@ -882,7 +882,7 @@ public class Export2LocalPlusDialog extends JDialog {
     }
 
     private void exportJavaClass(String targetPath, String elementPath, String packPath) throws IOException {
-        String toTargetPath = StringUtils.replace(elementPath, SRC_PATH, targetPath);
+        String toTargetPath = elementPath.replace(SRC_PATH, targetPath);
         if (toTargetPath.endsWith(JAVA_SUFFIX)) {
             String classPath = StringUtils.substring(toTargetPath, 0, toTargetPath.lastIndexOf("/") + 1);
             final String className = StringUtils.substring(toTargetPath, toTargetPath.lastIndexOf("/") + 1, toTargetPath.lastIndexOf("."));
